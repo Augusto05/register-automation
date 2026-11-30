@@ -46,7 +46,7 @@ def get_apps_script_url() -> str:
                 return val
         except Exception:
             pass
-    return os.getenv("APPS_SCRIPT_WEBHOOK_URL", "")
+    return os.getenv("APPS_SCRIPT_WEBHOOK_URL", "https://script.google.com/macros/s/AKfycby-3YQqw6rCfM0r0h9aO36CpTpqxUcfbo9XB-u7htRpwohowkDFM65bSN1sPDBkjrOB/exec")
 
 APPS_SCRIPT_WEBHOOK_URL = get_apps_script_url()
 

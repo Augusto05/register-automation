@@ -47,9 +47,9 @@ def fetch_pending_leads(spreadsheet_id: str = SPREADSHEET_ID, gid: str = SHEET_G
             resp = requests.get(APPS_SCRIPT_WEBHOOK_URL, timeout=15)
             if resp.status_code == 200:
                 data = resp.json()
-                if isinstance(data, list) and len(data) > 1:
+                if isinstance(data, list) and len(data) > 0:
                     headers = [str(h) for h in data[0]]
-                    rows = data[1:]
+                    rows = data[1:] if len(data) > 1 else []
                     df = pd.DataFrame(rows, columns=headers).astype(str)
         except Exception as e:
             print(f"[Sheets] Erro ao ler via Webhook: {e}")
