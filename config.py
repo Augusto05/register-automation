@@ -58,6 +58,10 @@ INTERVAL_BETWEEN_LEADS = 140  # 2 minutos e 20 segundos entre leads com fila acu
 INTERVAL_JITTER = 8           # Variação aleatória (+/- 8s) para humanização
 IDLE_KEEP_ALIVE_INTERVAL = 240 # 4 minutos para ping anti-logoff quando a fila estiver vazia
 
+# Varredura diária de Repescagem (horário local da máquina)
+REPESCAGEM_HOUR = int(os.getenv("REPESCAGEM_HOUR", "18"))
+REPESCAGEM_MINUTE = int(os.getenv("REPESCAGEM_MINUTE", "0"))
+
 # Identificação do Robô (para operação paralela multi-máquina: 'Robô 1' ou 'Robô 2')
 ROBOT_ID_FILE = BASE_DIR / "robot_id.txt"
 

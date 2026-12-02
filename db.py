@@ -38,6 +38,20 @@ def init_db():
     )
     """)
 
+    # Tabela de tentativas da repescagem diária das 18h (evita repetir o mesmo lead na mesma repescagem)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS repescagem_attempts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repescagem_date TEXT NOT NULL,
+        row_index INTEGER NOT NULL,
+        cnpj TEXT NOT NULL,
+        status TEXT,
+        error_message TEXT,
+        processed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(repescagem_date, row_index, cnpj)
+    )
+    """)
+
     # Tabela de status e controle do robô (Heartbeat para GUI e Dashboard)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS bot_heartbeat (
@@ -53,7 +67,8 @@ def init_db():
         license_status TEXT DEFAULT 'VERIFICANDO',
         license_message TEXT DEFAULT 'Verificando assinatura...',
         last_license_ok REAL DEFAULT 0,
-        next_license_check REAL DEFAULT 0
+        next_license_check REAL DEFAULT 0,
+        last_repescagem_date TEXT DEFAULT ''
     )
     """)
 
@@ -65,7 +80,8 @@ def init_db():
         ("license_status", "TEXT DEFAULT 'VERIFICANDO'"),
         ("license_message", "TEXT DEFAULT 'Verificando assinatura...'"),
         ("last_license_ok", "REAL DEFAULT 0"),
-        ("next_license_check", "REAL DEFAULT 0")
+        ("next_license_check", "REAL DEFAULT 0"),
+        ("last_repescagem_date", "TEXT DEFAULT ''")
     ]
     for col, col_def in migrations:
         try:
@@ -128,6 +144,71 @@ def record_processed_row(row_index: int, cnpj: str, status: str, error_message: 
     conn.commit()
     conn.close()
 
+def get_processed_row_status(row_index: int, cnpj: str):
+    """Retorna o status salvo localmente para esta linha (ou None se nunca foi processada)."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT status FROM processed_sheet_rows WHERE row_index = ? AND cnpj = ?",
+        (int(row_index), cnpj)
+    )
+    row = cursor.fetchone()
+    conn.close()
+    return row["status"] if row else None
+
+def get_last_repescagem_date() -> str:
+    """Retorna a última data (YYYY-MM-DD) em que a repescagem das 18h foi concluída."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    val = ""
+    try:
+        cursor.execute("SELECT last_repescagem_date FROM bot_heartbeat WHERE id = 1")
+        row = cursor.fetchone()
+        if row and row["last_repescagem_date"]:
+            val = str(row["last_repescagem_date"])
+    except Exception:
+        pass
+    conn.close()
+    return val
+
+def set_last_repescagem_date(date_str: str):
+    """Marca que a repescagem das 18h foi concluída para a data informada (YYYY-MM-DD)."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("UPDATE bot_heartbeat SET last_repescagem_date = ? WHERE id = 1", (date_str,))
+        conn.commit()
+    except Exception:
+        pass
+    conn.close()
+
+def is_repescagem_attempted(repescagem_date: str, row_index: int, cnpj: str) -> bool:
+    """Verifica se esta linha já foi tentada na repescagem do dia."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id FROM repescagem_attempts WHERE repescagem_date = ? AND row_index = ? AND cnpj = ?",
+        (repescagem_date, int(row_index), cnpj)
+    )
+    row = cursor.fetchone()
+    conn.close()
+    return row is not None
+
+def record_repescagem_attempt(repescagem_date: str, row_index: int, cnpj: str, status: str, error_message: str = ""):
+    """Registra uma tentativa da repescagem diária das 18h."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT INTO repescagem_attempts (repescagem_date, row_index, cnpj, status, error_message, processed_at)
+    VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(repescagem_date, row_index, cnpj) DO UPDATE SET
+        status = excluded.status,
+        error_message = excluded.error_message,
+        processed_at = CURRENT_TIMESTAMP
+    """, (repescagem_date, int(row_index), cnpj, status, error_message))
+    conn.commit()
+    conn.close()
+
 def record_lead(cnpj: str, razao_social: str, email: str, telefone: str, status: str, error_message: str = ""):
     """Registra ou atualiza o status do lead no banco local."""
     conn = get_connection()
@@ -151,7 +232,7 @@ def update_heartbeat(state: str, action: str):
     today_str = datetime.now().strftime("%Y-%m-%d")
     cursor.execute("""
     SELECT 
-        SUM(CASE WHEN status = 'CADASTRADO' THEN 1 ELSE 0 END) as cadastrados,
+        SUM(CASE WHEN status IN ('CADASTRADO', 'Repescagem - Indicado') THEN 1 ELSE 0 END) as cadastrados,
         SUM(CASE WHEN status = 'INDISPONIVEL' THEN 1 ELSE 0 END) as indisponiveis
     FROM processed_leads
     WHERE date(processed_at) = ?
@@ -320,7 +401,7 @@ def get_stats_today():
     cursor.execute("""
     SELECT 
         COUNT(*) as total,
-        SUM(CASE WHEN status = 'CADASTRADO' THEN 1 ELSE 0 END) as cadastrados,
+        SUM(CASE WHEN status IN ('CADASTRADO', 'Repescagem - Indicado') THEN 1 ELSE 0 END) as cadastrados,
         SUM(CASE WHEN status = 'INDISPONIVEL' THEN 1 ELSE 0 END) as indisponiveis
     FROM processed_leads
     WHERE date(processed_at) = ?

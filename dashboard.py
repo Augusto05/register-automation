@@ -58,6 +58,7 @@ last_lic_ok = hb.get("last_license_ok", 0)
 
 status_colors = {
     "PROCESSANDO": "#3B82F6",
+    "REPESCAGEM": "#8B5CF6",
     "CONSULTANDO_PLANILHA": "#3B82F6",
     "AGUARDANDO_INTERVALO": "#F59E0B",
     "OCIOSO": "#10B981",

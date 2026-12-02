@@ -8,12 +8,19 @@ from config import (
     INTERVAL_BETWEEN_LEADS,
     INTERVAL_JITTER,
     IDLE_KEEP_ALIVE_INTERVAL,
+    REPESCAGEM_HOUR,
+    REPESCAGEM_MINUTE,
     get_robot_id
 )
 from db import (
     init_db,
     is_row_processed,
     record_processed_row,
+    get_processed_row_status,
+    get_last_repescagem_date,
+    set_last_repescagem_date,
+    is_repescagem_attempted,
+    record_repescagem_attempt,
     record_lead,
     update_heartbeat,
     get_stats_today,
@@ -22,6 +29,7 @@ from db import (
 )
 from sheets import (
     fetch_pending_leads,
+    fetch_repescagem_leads,
     update_sheet_status,
     reserve_sheet_lead,
     prioritize_leads_for_robot
@@ -144,6 +152,87 @@ def run_automation_loop():
                 time.sleep(2)
 
             robot_id = get_robot_id()
+
+            # =====================================================================
+            # ROTINA DIÁRIA DE REPESCAGEM ÀS 18H (leads do dia com status vazio)
+            # =====================================================================
+            now_dt = datetime.now()
+            today_str = now_dt.strftime("%Y-%m-%d")
+            if (now_dt.hour, now_dt.minute) >= (REPESCAGEM_HOUR, REPESCAGEM_MINUTE) and get_last_repescagem_date() != today_str:
+                update_heartbeat("REPESCAGEM", f"[{robot_id}] Repescagem 18h: varrendo leads de hoje com status vazio...")
+                repescagem_rows = fetch_repescagem_leads(target_date=today_str)
+
+                # Mantém apenas leads do dia com status vazio na planilha,
+                # desconsiderando indisponíveis/já indicados e leads já tentados nesta repescagem
+                elegiveis_repescagem = []
+                for l in repescagem_rows:
+                    r_idx = l["row_index"]
+                    c = l["cnpj"]
+                    if is_repescagem_attempted(today_str, r_idx, c):
+                        continue
+                    local_st = (get_processed_row_status(r_idx, c) or "").strip().upper()
+                    if local_st in ("CADASTRADO", "INDISPONIVEL", "INDISPONÍVEL", "REPESCAGEM - INDICADO"):
+                        continue
+                    elegiveis_repescagem.append(l)
+
+                sorted_repescagem = prioritize_leads_for_robot(elegiveis_repescagem, robot_id)
+
+                if sorted_repescagem:
+                    lead = sorted_repescagem[0]
+                    cnpj = lead["cnpj"]
+                    razao = lead["razao_social"]
+                    row_idx = lead.get("row_index", "?")
+                    logging.info(f"[{robot_id}] [Repescagem 18h] Selecionado ({len(sorted_repescagem)} restante(s)): Linha {row_idx} - {cnpj} ({razao[:25]})")
+
+                    reserve_sheet_lead(cnpj, f"{robot_id} - Repescagem", row_index=row_idx)
+                    update_heartbeat("REPESCAGEM", f"[{robot_id}] Repescagem 18h: indicando {cnpj} ({razao[:18]})")
+
+                    result = rpa.register_lead(lead)
+                    raw_status = result["status"]
+                    error = result["error"]
+
+                    if result.get("success") or raw_status == "CADASTRADO":
+                        final_status = "Repescagem - Indicado"
+                        sheet_status = "Repescagem - Indicado"
+                        sheet_error = ""
+                    elif raw_status == "INDISPONIVEL":
+                        final_status = "INDISPONIVEL"
+                        sheet_status = "INDISPONIVEL"
+                        sheet_error = error
+                    else:
+                        final_status = "ERRO"
+                        sheet_status = ""
+                        sheet_error = f"Falha na repescagem 18h: {error}"
+
+                    record_lead(
+                        cnpj=cnpj,
+                        razao_social=razao,
+                        email=lead["email"],
+                        telefone=lead["telefone"],
+                        status=final_status,
+                        error_message=error
+                    )
+                    record_processed_row(row_idx, cnpj, final_status, error)
+                    record_repescagem_attempt(today_str, row_idx, cnpj, final_status, error)
+                    update_sheet_status(cnpj, sheet_status, sheet_error, row_index=row_idx)
+
+                    stats = get_stats_today()
+                    logging.info(f"[{robot_id}] [Repescagem 18h] Resultado: {final_status} | Erro: {error or 'Nenhum'}")
+                    logging.info(f"[{robot_id}] Hoje -> Cadastrados: {stats['cadastrados']} | Indisponíveis: {stats['indisponiveis']}")
+
+                    last_keep_alive = time.time()
+
+                    delay = INTERVAL_BETWEEN_LEADS + random.randint(-INTERVAL_JITTER, INTERVAL_JITTER)
+                    logging.info(f"[{robot_id}] [Repescagem 18h] Aguardando {delay}s (2m20s) antes do próximo lead...")
+                    pode_continuar = wait_with_heartbeat(delay, f"Repescagem 18h ({final_status}). Rate-limit", license_ctrl=license_ctrl)
+                    if not pode_continuar:
+                        rpa.stop()
+                        return
+                    continue
+                else:
+                    set_last_repescagem_date(today_str)
+                    logging.info(f"[{robot_id}] [Repescagem 18h] Varredura concluída para {today_str}! Retomando monitoramento normal.")
+
             update_heartbeat("CONSULTANDO_PLANILHA", f"[{robot_id}] Buscando novos leads na planilha online...")
             pending_leads = fetch_pending_leads()
             
@@ -184,7 +273,12 @@ def run_automation_loop():
                 record_processed_row(row_idx, cnpj, status, error)
 
                 # 4. Atualiza o status final na linha exata da planilha online
-                update_sheet_status(cnpj, status, error, row_index=row_idx)
+                # Em caso de falha técnica inesperada ('ERRO'), limpa o status de volta para vazio
+                # para que a repescagem das 18h tente indicar novamente automaticamente.
+                if status == "ERRO":
+                    update_sheet_status(cnpj, "", f"Falha inesperada (aguardando repescagem 18h): {error}", row_index=row_idx)
+                else:
+                    update_sheet_status(cnpj, status, error, row_index=row_idx)
 
                 stats = get_stats_today()
                 logging.info(f"[{robot_id}] Resultado: {status} | Erro: {error or 'Nenhum'}")

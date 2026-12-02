@@ -511,6 +511,7 @@ class BotGUI:
                 "INICIANDO": ("#3B82F6", "INICIANDO..."),
                 "AGUARDANDO_LOGIN": ("#8B5CF6", "🔑 FAÇA LOGIN NO CHROME"),
                 "PROCESSANDO": ("#3B82F6", "⚡ CADASTRANDO LEAD"),
+                "REPESCAGEM": ("#8B5CF6", "🔄 REPESCAGEM 18H"),
                 "AGUARDANDO_INTERVALO": ("#F59E0B", "⏱️ AGUARDANDO INTERVALO"),
                 "CONSULTANDO_PLANILHA": ("#3B82F6", "🔍 CONSULTANDO PLANILHA"),
                 "OCIOSO": ("#10B981", "🟢 EM OPERAÇÃO (OCIOSO)"),

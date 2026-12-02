@@ -224,14 +224,15 @@ class SalesforceRPA:
             }
 
         except Exception as e:
-            # Em caso de qualquer exceção, recarrega a página para restabelecer o estado limpo
+            # Em caso de falha técnica inesperada (timeout, rede, crash), recarrega a página
+            # e retorna 'ERRO' (diferente de 'INDISPONIVEL') para permitir repescagem às 18h
             try:
                 self.page.reload()
             except Exception:
                 pass
             return {
                 "success": False,
-                "status": "INDISPONIVEL",
+                "status": "ERRO",
                 "error": str(e)
             }
 
