@@ -25,6 +25,19 @@ def init_db():
     )
     """)
 
+    # Tabela de controle por linha da planilha (permite reprocessar CNPJs repetidos em novas linhas sem loop na mesma linha)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS processed_sheet_rows (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        row_index INTEGER NOT NULL,
+        cnpj TEXT NOT NULL,
+        status TEXT,
+        error_message TEXT,
+        processed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(row_index, cnpj)
+    )
+    """)
+
     # Tabela de status e controle do robô (Heartbeat para GUI e Dashboard)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS bot_heartbeat (
@@ -87,6 +100,33 @@ def is_cnpj_processed(cnpj: str) -> bool:
     row = cursor.fetchone()
     conn.close()
     return row is not None
+
+def is_row_processed(row_index: int, cnpj: str) -> bool:
+    """Verifica se esta linha específica (row_index + cnpj) já foi processada."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT status FROM processed_sheet_rows WHERE row_index = ? AND cnpj = ?",
+        (int(row_index), cnpj)
+    )
+    row = cursor.fetchone()
+    conn.close()
+    return row is not None
+
+def record_processed_row(row_index: int, cnpj: str, status: str, error_message: str = ""):
+    """Registra a linha específica da planilha como processada."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT INTO processed_sheet_rows (row_index, cnpj, status, error_message, processed_at)
+    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(row_index, cnpj) DO UPDATE SET
+        status = excluded.status,
+        error_message = excluded.error_message,
+        processed_at = CURRENT_TIMESTAMP
+    """, (int(row_index), cnpj, status, error_message))
+    conn.commit()
+    conn.close()
 
 def record_lead(cnpj: str, razao_social: str, email: str, telefone: str, status: str, error_message: str = ""):
     """Registra ou atualiza o status do lead no banco local."""

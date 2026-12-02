@@ -12,7 +12,8 @@ from config import (
 )
 from db import (
     init_db,
-    is_cnpj_processed,
+    is_row_processed,
+    record_processed_row,
     record_lead,
     update_heartbeat,
     get_stats_today,
@@ -146,10 +147,13 @@ def run_automation_loop():
             update_heartbeat("CONSULTANDO_PLANILHA", f"[{robot_id}] Buscando novos leads na planilha online...")
             pending_leads = fetch_pending_leads()
             
-            # Filtra leads já cadastrados no banco local
-            unprocessed_leads = [l for l in pending_leads if not is_cnpj_processed(l["cnpj"])]
+            # Filtra apenas linhas já processadas por este robô (permite tentar novamente CNPJs repetidos em novas linhas)
+            unprocessed_leads = [
+                l for l in pending_leads
+                if not is_row_processed(l["row_index"], l["cnpj"])
+            ]
 
-            # Prioriza a fila para este robô (Robô 1 pega linhas ímpares, Robô 2 pega linhas pares)
+            # Prioriza a fila em ordem estrita FIFO (de cima para baixo)
             sorted_leads = prioritize_leads_for_robot(unprocessed_leads, robot_id)
 
             if sorted_leads:
@@ -160,7 +164,7 @@ def run_automation_loop():
                 logging.info(f"[{robot_id}] Selecionado: Linha {row_idx} - {cnpj} ({razao[:25]})")
 
                 # 1. Reserva imediatamente na planilha como PROCESSANDO para impedir que o outro robô concorra
-                reserve_sheet_lead(cnpj, robot_id)
+                reserve_sheet_lead(cnpj, robot_id, row_index=row_idx)
                 update_heartbeat("PROCESSANDO", f"[{robot_id}] Cadastrando: {cnpj} ({razao[:18]})")
 
                 # 2. Executa o cadastro no Salesforce via RPA
@@ -168,7 +172,7 @@ def run_automation_loop():
                 status = result["status"]
                 error = result["error"]
 
-                # 3. Grava no banco local
+                # 3. Grava no banco local (histórico + controle por linha)
                 record_lead(
                     cnpj=cnpj,
                     razao_social=razao,
@@ -177,9 +181,10 @@ def run_automation_loop():
                     status=status,
                     error_message=error
                 )
+                record_processed_row(row_idx, cnpj, status, error)
 
-                # 4. Atualiza o status final na planilha online
-                update_sheet_status(cnpj, status, error)
+                # 4. Atualiza o status final na linha exata da planilha online
+                update_sheet_status(cnpj, status, error, row_index=row_idx)
 
                 stats = get_stats_today()
                 logging.info(f"[{robot_id}] Resultado: {status} | Erro: {error or 'Nenhum'}")

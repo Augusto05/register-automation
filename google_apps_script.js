@@ -36,6 +36,7 @@ function doPost(e) {
   try {
     var data = JSON.parse(e.postData.contents);
     var targetCnpj = normalizeCnpj(data.cnpj);
+    var targetRow = parseInt(data.row_index, 10);
     var status = data.status; // 'CADASTRADO', 'INDISPONIVEL' ou 'PROCESSANDO'
     var errorMessage = data.error_message || "";
     
@@ -67,19 +68,43 @@ function doPost(e) {
       sheet.getRange(1, obsCol + 1).setValue("Obs / Erro");
     }
     
-    // Procura a linha com o CNPJ correspondente
-    for (var i = 1; i < values.length; i++) {
-      var rowCnpj = normalizeCnpj(values[i][cnpjCol]);
-      if (rowCnpj === targetCnpj) {
-        sheet.getRange(i + 1, statusCol + 1).setValue(status);
-        if (obsCol !== -1 && errorMessage) {
-          sheet.getRange(i + 1, obsCol + 1).setValue(errorMessage);
+    var matchedRow = -1;
+
+    // 1. Se o robô enviou o número exato da linha (row_index) e o CNPJ confere, atualiza exatamente essa linha
+    if (!isNaN(targetRow) && targetRow >= 2 && targetRow <= values.length) {
+      var exactCnpj = normalizeCnpj(values[targetRow - 1][cnpjCol]);
+      if (exactCnpj === targetCnpj) {
+        matchedRow = targetRow;
+      }
+    }
+
+    // 2. Fallback: se row_index não veio ou a linha deslocou, procura a 1ª linha desse CNPJ ainda sem status final
+    if (matchedRow === -1) {
+      var lastMatchingRow = -1;
+      for (var i = 1; i < values.length; i++) {
+        var rowCnpj = normalizeCnpj(values[i][cnpjCol]);
+        if (rowCnpj === targetCnpj) {
+          lastMatchingRow = i + 1;
+          var currentStatus = (statusCol < values[i].length ? values[i][statusCol] : "").toString().trim().toUpperCase();
+          if (!currentStatus || currentStatus.indexOf("PROCESSANDO") !== -1) {
+            matchedRow = i + 1;
+            break;
+          }
         }
-        break;
+      }
+      if (matchedRow === -1) {
+        matchedRow = lastMatchingRow;
+      }
+    }
+
+    if (matchedRow !== -1) {
+      sheet.getRange(matchedRow, statusCol + 1).setValue(status);
+      if (obsCol !== -1 && errorMessage) {
+        sheet.getRange(matchedRow, obsCol + 1).setValue(errorMessage);
       }
     }
     
-    return ContentService.createTextOutput(JSON.stringify({result: "success"})).setMimeType(ContentService.MimeType.JSON);
+    return ContentService.createTextOutput(JSON.stringify({result: "success", row: matchedRow})).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({result: "error", message: err.toString()})).setMimeType(ContentService.MimeType.JSON);
   }

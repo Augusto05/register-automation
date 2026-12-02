@@ -141,15 +141,15 @@ def prioritize_leads_for_robot(leads: List[Dict[str, Any]], robot_id: str) -> Li
 
     return list(leads)
 
-def reserve_sheet_lead(cnpj: str, robot_id: str = "Robô"):
+def reserve_sheet_lead(cnpj: str, robot_id: str = "Robô", row_index: Optional[int] = None):
     """
     Marca o lead imediatamente como PROCESSANDO na planilha online
     para que o outro robô o ignore instantaneamente.
     """
     hora_str = datetime.now().strftime("%H:%M:%S")
-    update_sheet_status(cnpj, "PROCESSANDO", f"Em andamento por {robot_id} ({hora_str})")
+    update_sheet_status(cnpj, "PROCESSANDO", f"Em andamento por {robot_id} ({hora_str})", row_index=row_index)
 
-def update_sheet_status(cnpj: str, status: str, error_message: str = ""):
+def update_sheet_status(cnpj: str, status: str, error_message: str = "", row_index: Optional[int] = None):
     """
     Envia a atualização de status para a planilha online se o Apps Script Webhook estiver configurado.
     """
@@ -161,6 +161,8 @@ def update_sheet_status(cnpj: str, status: str, error_message: str = ""):
         "status": status,
         "error_message": error_message
     }
+    if row_index is not None:
+        payload["row_index"] = int(row_index)
 
     try:
         requests.post(APPS_SCRIPT_WEBHOOK_URL, json=payload, timeout=10)
